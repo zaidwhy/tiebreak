@@ -1,5 +1,7 @@
 # tiebreak
 
+<img src=".github/hero.webp" alt="An old brass balance scale on a workbench with two matching grey stones, one pan a hair lower." width="100%">
+
 Ollama serves chat and embeddings but has no rerank endpoint (ollama#3368, open, 290 thumbs-up on 2026-11-10). tiebreak is the missing piece for a local RAG stack: a CPU-only cross-encoder server, ONNX Runtime with no torch, that answers the Cohere and Jina `/v1/rerank` request shapes so existing clients point at it with a base URL change.
 
 The opinion: no reranker is "better" in general, and a shim that ships one without showing where it loses is selling a guess. tiebreak ships the fast model as the default, publishes the dataset where that default makes ranking worse, and ships the bench script so the choice is made on your data. Every response also says which documents were cut to fit the model.
