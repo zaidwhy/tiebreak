@@ -1,6 +1,6 @@
 # tiebreak handoff (2026-12-04)
 
-State (2026-12-04): `ollama-mode` merged to main (34a9a30, 54 passed, CI green). Version bumped to 0.2.0 and built (`dist/`), not yet uploaded: PyPI is still tiebreak-rerank 0.1.1. Left: upload 0.2.0, tag v0.2.0, then the Ollama README listing PR (Zaid writes it).
+State (2026-12-04): `ollama-mode` merged to main (34a9a30, 54 passed, CI green). Released 0.2.0: on PyPI (tiebreak-rerank 0.2.0, installs clean) and tagged v0.2.0. Left: the Ollama README listing PR (Zaid writes it).
 
 ## What ollama-mode adds
 - `tiebreak serve --ollama [URL]`: owns POST /api/rerank, /v1/rerank (also /v2/rerank, /rerank) and GET /health; every other method and path is forwarded to Ollama byte for byte with streaming (`src/tiebreak/proxy.py`).
