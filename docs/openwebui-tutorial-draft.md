@@ -7,6 +7,7 @@ Target in the docs repo: `docs/tutorials/integrations/tiebreak-reranking.md` in 
 - Open WebUI's external reranker (`backend/open_webui/retrieval/models/external.py` on main) POSTs `{"model", "query", "documents", "top_n": len(documents)}` with `Authorization: Bearer <key>` and reads `results[].index` and `results[].relevance_score`, sorted back by index. Any other response logs `No results found in external reranking response` and the chunks come back unreranked.
 - That exact request, sent by curl to `tiebreak serve --port 11437` (tiebreak 0.2.0, default ONNX MiniLM, CPU), returned HTTP 200 with `results` in that shape, both with `"model":"reranker"` (Open WebUI's default name) and `"model":"minilm"`. The Bearer header is accepted and ignored.
 - Scores are sigmoid, 0 to 1 (`meta.score_scale: "sigmoid"`), so `RAG_RELEVANCE_THRESHOLD` works as a probability-like cut.
+- PyPI name `tiebreak-rerank` 0.2.0 (checked on pypi.org); repo URL returns 200.
 - Variable names and behaviour below are from `docs/reference/env-configuration.mdx` on main.
 
 Not checked yet (do before opening the PR): a real Open WebUI instance (Docker) using tiebreak end to end, with a chat over an uploaded document and the reranked order visible in the citations; the `--ollama` mode through Open WebUI, where a model name Ollama has not pulled is a 404 by design (README), so the reranking model field must be the pulled tag; Linux Docker networking.
@@ -27,7 +28,7 @@ Hybrid search in Open WebUI can rerank retrieved chunks with a cross-encoder. Th
 ## 1. Start tiebreak
 
 ```bash
-pip install tiebreak
+pip install tiebreak-rerank        # the command is `tiebreak`
 tiebreak serve                 # 127.0.0.1:11435, CPU, downloads the default MiniLM cross-encoder once
 ```
 
