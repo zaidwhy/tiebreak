@@ -31,3 +31,6 @@ State (2026-12-04): `ollama-mode` merged to main (34a9a30, 54 passed, CI green).
 - Public at zaidwhy/tiebreak; tags v0.1.0 and v0.1.1 (no GitHub release objects); tiebreak-rerank 0.1.0 and 0.1.1 on PyPI.
 - CI (`.github/workflows/tests.yml`) runs `pytest -q` on Ubuntu and Windows, Python 3.10 and 3.12.
 - Default stays `minilm`: larger mean nDCG gain over SciFact, NFCorpus and FiQA than bge-base int8 and 3 to 4 times faster; README states where it loses (SciFact).
+
+## 2026-12-08: Open WebUI tutorial draft (dashboard D-281)
+`docs/openwebui-tutorial-draft.md`: community tutorial for open-webui/docs (`docs/tutorials/integrations/tiebreak-reranking.md`). Verified: Open WebUI's ExternalReranker payload (model, query, documents, top_n, Bearer) replayed against `tiebreak serve` returns 200 with results[index, relevance_score] (sigmoid), for model "reranker" and "minilm"; env var names from the docs reference; PyPI name tiebreak-rerank. Next: one real Open WebUI (Docker) run end to end, check --ollama through Open WebUI and Linux Docker networking, then Zaid opens the docs PR in his own words.
