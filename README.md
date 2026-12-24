@@ -69,7 +69,7 @@ Three BEIR test sets, BM25 top-100 candidates, the identical cached pool for eve
 
 What the table says:
 
-- MiniLM lowered nDCG@10 on SciFact (scientific claims, where BM25 is already strong; 13% of its pairs were cut at 512 tokens) and raised it most of any model run on NFCorpus (medical questions) and FiQA (finance questions). It is the default because it is 3 to 4 times faster than bge-base and its average gain over the three sets is larger (+0.049 against +0.041).
+- MiniLM lowered nDCG@10 on SciFact (scientific claims, where BM25 is already strong; 13% of its pairs were cut at 512 tokens) and raised it most of any model run on NFCorpus (medical questions) and FiQA (finance questions). It is the default because it is 3 to 4 times faster than bge-base and its average gain over the three sets is larger (+0.049 against +0.040).
 - bge-reranker-base never went below BM25 here, but it gained almost nothing on NFCorpus, and that is the model, not quantization: the fp32 file scores 0.3430 against int8's 0.3431.
 - bge-reranker-v2-m3 had the largest gain measured, on 30 queries of one dataset only, at about 10 times MiniLM's cost.
 - 30-query rows move a lot: bge-base went from +0.037 on 30 SciFact queries to +0.020 on 100.
@@ -118,7 +118,7 @@ The server binds 127.0.0.1. It refuses to start on any other address unless `TIE
 ## Tests
 
 ```
-pytest -q            # 54 passed: request shapes, caps, auth, refusal text, proxy pass-through against a
+pytest -q            # 55 passed: request shapes, caps, auth, refusal text, proxy pass-through against a
                      # fake Ollama (a streamed chat included), manifest resolution, GGUF header checks
 pytest -q -m model   # ONNX: real scoring, truncation, Cohere SDK round trip, CLI (4, last run 2026-11-10);
                      # GGUF: 2 tests, need `ollama pull qllama/bge-reranker-v2-m3`
