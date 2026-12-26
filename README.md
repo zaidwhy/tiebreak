@@ -118,7 +118,7 @@ The server binds 127.0.0.1. It refuses to start on any other address unless `TIE
 ## Tests
 
 ```
-pytest -q            # 67 passed: request shapes, caps, auth, refusal text, proxy pass-through against a
+pytest -q            # 69 passed: request shapes, caps, auth, refusal text, proxy pass-through against a
                      # fake Ollama (a streamed chat included), manifest resolution, GGUF header checks
 pytest -q -m model   # ONNX: real scoring, truncation, Cohere SDK round trip, CLI (4, last run 2026-11-10);
                      # GGUF: 2 tests, need `ollama pull qllama/bge-reranker-v2-m3`

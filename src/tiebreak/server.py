@@ -1,12 +1,14 @@
 """HTTP surface: one rerank handler mounted on the paths Cohere, Jina and Ollama-style clients call."""
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
 import threading
 import time
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -49,7 +51,7 @@ def check_text(field: str, text: str) -> None:
         raise BadRequest(field, f"{field} has an unpaired surrogate at character {exc.start}") from None
 
 
-async def read_payload(request: Request, body_cap: int) -> dict:
+async def read_payload(request: Request, chunks: AsyncIterator[bytes], body_cap: int) -> dict:
     """Read the body here, not in FastAPI, so that a chunked request meets the size limit too."""
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "application/json" and not media_type.endswith("+json"):
@@ -58,7 +60,7 @@ async def read_payload(request: Request, body_cap: int) -> dict:
     size = int(length) if length.isdecimal() else 0
     body = bytearray()
     if size <= body_cap:
-        async for chunk in request.stream():
+        async for chunk in chunks:
             body += chunk
             size = max(size, len(body))
             if len(body) > body_cap:
@@ -73,6 +75,24 @@ async def read_payload(request: Request, body_cap: int) -> dict:
     if not isinstance(payload, dict):
         raise BadRequest("body", "request body must be a JSON object", 422)
     return payload
+
+
+MAX_DRAINED_BYTES = 256 * 1024 * 1024
+
+
+async def drain(chunks: AsyncIterator[bytes], timeout_s: float) -> None:
+    """Read and drop the rest of a refused body. Some clients (Python's urllib) send all of it before
+    they look at the reply, and see a connection reset if the server has stopped reading."""
+    async def discard() -> None:
+        dropped = 0
+        async for chunk in chunks:
+            dropped += len(chunk)
+            if dropped > MAX_DRAINED_BYTES:
+                return
+    try:
+        await asyncio.wait_for(discard(), timeout_s)
+    except (asyncio.TimeoutError, ClientDisconnect):
+        log.info("a refused body was not read to its end")
 
 
 def parse_documents(raw, cfg: Settings) -> list[str]:
@@ -198,12 +218,19 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
         }
 
     async def handler(request: Request):
+        body = request.stream()
         if unauthorized(request):
+            await drain(body, cfg.request_timeout_s)
             return _error(401, "missing or wrong bearer token")
         try:
-            return await run_in_threadpool(rerank, await read_payload(request, body_cap))
+            payload = await read_payload(request, body, body_cap)
         except ClientDisconnect:
             return _error(400, "the client closed the connection before the body was complete")
+        except (BadRequest, LimitError) as exc:
+            await drain(body, cfg.request_timeout_s)
+            return _error(exc.status, str(exc), exc.field, getattr(exc, "limit", None))
+        try:
+            return await run_in_threadpool(rerank, payload)
         except BadRequest as exc:
             return _error(exc.status, str(exc), exc.field)
         except LimitError as exc:

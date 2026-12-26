@@ -1,8 +1,13 @@
 import asyncio
 import json
+import urllib.error
+import urllib.request
 
 import pytest
-from conftest import SlowEngine
+from conftest import SlowEngine, WordOverlapEngine, run_server
+
+from tiebreak.server import create_app
+from tiebreak.settings import Settings
 
 DOCS = [
     "bananas are yellow fruit",
@@ -135,7 +140,7 @@ def test_a_chunked_body_meets_the_size_limit_too(make_client):
     asyncio.run(c.app(scope, receive, send))
     assert replies[0]["status"] == 413
     assert json.loads(replies[1]["body"])["limit"] == 200
-    assert len(sent) == 5  # 200 bytes allowed, refused at the first chunk past them
+    assert len(sent) == 1000  # read to the end so the client gets its reply, but not kept
 
 
 def test_the_key_is_checked_before_the_body_is_read(make_client):
@@ -174,3 +179,15 @@ def test_half_a_surrogate_pair_is_a_400_naming_the_field(client, field, body):
     r = client.post("/v1/rerank", content=body.encode(), headers={"Content-Type": "application/json"})
     assert r.status_code == 400
     assert r.json()["field"] == field
+
+
+@pytest.mark.parametrize("key, status", [("s3cret", 413), ("wrong", 401)])
+def test_a_client_that_sends_everything_first_still_gets_the_refusal(key, status):
+    cfg = Settings().with_overrides(api_key="s3cret", max_documents=2, max_chars_per_document=1000)
+    with run_server(create_app(cfg, WordOverlapEngine())) as url:
+        for _ in range(5):
+            sent = urllib.request.Request(f"{url}/v1/rerank", data=b" " * 8_000_000, headers={
+                "Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(sent, timeout=20)
+            assert refused.value.code == status
