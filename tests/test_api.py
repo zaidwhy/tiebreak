@@ -1,3 +1,7 @@
+import asyncio
+import json
+
+import pytest
 from conftest import SlowEngine
 
 DOCS = [
@@ -110,3 +114,63 @@ def test_api_key_protects_rerank_and_models_but_not_health(make_client):
     assert c.get("/v1/models").status_code == 401
     ok = c.post("/v1/rerank", json={"query": QUERY, "documents": DOCS}, headers={"Authorization": "Bearer s3cret"})
     assert ok.status_code == 200
+
+
+def test_a_chunked_body_meets_the_size_limit_too(make_client):
+    c = make_client(max_documents=2, max_chars_per_document=100)
+    sent = []
+
+    # TestClient joins a generator into one body, so the chunks go to the ASGI app directly.
+    async def receive():
+        sent.append(1)
+        return {"type": "http.request", "body": b" " * 50, "more_body": len(sent) < 1000}
+
+    async def send(message):
+        replies.append(message)
+
+    replies = []
+    scope = {"type": "http", "method": "POST", "path": "/v1/rerank", "raw_path": b"/v1/rerank", "query_string": b"",
+             "headers": [(b"content-type", b"application/json")], "http_version": "1.1", "root_path": "",
+             "scheme": "http", "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 80)}
+    asyncio.run(c.app(scope, receive, send))
+    assert replies[0]["status"] == 413
+    assert json.loads(replies[1]["body"])["limit"] == 200
+    assert len(sent) == 5  # 200 bytes allowed, refused at the first chunk past them
+
+
+def test_the_key_is_checked_before_the_body_is_read(make_client):
+    c = make_client(api_key="s3cret")
+    r = c.post("/v1/rerank", content=b"not json", headers={"Content-Type": "application/json"})
+    assert r.status_code == 401
+
+
+def test_a_key_outside_ascii_is_compared_not_crashed_on(make_client):
+    c = make_client(api_key="schl\u00fcssel")
+    body = {"query": QUERY, "documents": DOCS}
+    wrong = c.post("/v1/rerank", json=body, headers={b"Authorization": "Bearer schl\u00fc".encode()})
+    right = c.post("/v1/rerank", json=body, headers={b"Authorization": "Bearer schl\u00fcssel".encode()})
+    assert (wrong.status_code, right.status_code) == (401, 200)
+
+
+@pytest.mark.parametrize("body", [b"", b"[1]", b"{", b"\xff\xfe", b'{"a":' * 100_000])
+def test_a_body_that_is_not_an_object_says_so(client, body):
+    r = client.post("/v1/rerank", content=body, headers={"Content-Type": "application/json"})
+    assert r.status_code == 422
+    assert r.json()["message"] == "request body must be a JSON object"
+
+
+def test_a_body_not_marked_as_json_is_refused(client):
+    r = client.post("/v1/rerank", content=b'{"query": "a", "documents": ["a"]}', headers={"Content-Type": "text/plain"})
+    assert r.status_code == 415
+    assert "application/json" in r.json()["message"]
+
+
+@pytest.mark.parametrize("field, body", [
+    ("query", r'{"query": "a\ud800", "documents": ["a"]}'),
+    ("documents[1]", r'{"query": "a", "documents": ["a", "b\ud800"], "return_documents": true}'),
+    ("model", r'{"query": "a", "documents": ["a"], "model": "\udfff"}'),
+])
+def test_half_a_surrogate_pair_is_a_400_naming_the_field(client, field, body):
+    r = client.post("/v1/rerank", content=body.encode(), headers={"Content-Type": "application/json"})
+    assert r.status_code == 400
+    assert r.json()["field"] == field

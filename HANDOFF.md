@@ -1,7 +1,8 @@
 # tiebreak handoff (2026-12-04)
 
-State (2026-12-26): **0.2.0 on PyPI crashes on a fresh install** (tokenizers 1.0). 0.2.1 is built and tested on branch `release/0.2.1` (b279020) and waits for Zaid's PyPI token (D-482):
+State (2026-12-26): **0.2.0 on PyPI crashes on a fresh install** (tokenizers 1.0). 0.2.1 is built and tested on branch `release/0.2.1` and waits for Zaid's PyPI token (D-482):
 `uv publish C:/Users/Asus/AppData/Local/claude-learning/overnight-2026-12-25/tiebreak-release/tiebreak_rerank-0.2.1*`
+The files were rebuilt on 2026-12-26 at 14:40 with a second set of fixes: a chunked body now meets the size limit, the key is checked before the body is read, a key outside ASCII and half a surrogate pair no longer give a 500, and a body that is not JSON says so.
 After it is up: rebase the branch on main, merge, tag v0.2.1, drop `tokenizers<1` from the README install line, remove the worktree `_overnight/tiebreak-release`. main also has filelock 4.3.0 in the frozen set (55 passed).
 
 State (2026-12-04): `ollama-mode` merged to main (34a9a30, 54 passed, CI green). Released 0.2.0: on PyPI (tiebreak-rerank 0.2.0, installs clean) and tagged v0.2.0. Left: the Ollama README listing PR (Zaid writes it).

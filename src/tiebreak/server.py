@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import threading
 import time
@@ -9,7 +10,9 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from tiebreak import __version__
 from tiebreak.engine import DeadlineExceeded, LimitError, to_relevance
@@ -38,6 +41,40 @@ def _error(status: int, message: str, field: str | None = None, limit: int | Non
     return JSONResponse(body, status_code=status)
 
 
+def check_text(field: str, text: str) -> None:
+    """JSON can spell half of a surrogate pair, which no UTF-8 encoder accepts, the reply's included."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise BadRequest(field, f"{field} has an unpaired surrogate at character {exc.start}") from None
+
+
+async def read_payload(request: Request, body_cap: int) -> dict:
+    """Read the body here, not in FastAPI, so that a chunked request meets the size limit too."""
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json" and not media_type.endswith("+json"):
+        raise BadRequest("content-type", "send the request with Content-Type: application/json", 415)
+    length = request.headers.get("content-length", "")
+    size = int(length) if length.isdecimal() else 0
+    body = bytearray()
+    if size <= body_cap:
+        async for chunk in request.stream():
+            body += chunk
+            size = max(size, len(body))
+            if len(body) > body_cap:
+                break
+    if size > body_cap:
+        raise LimitError("body", body_cap, f"request body is over {body_cap} bytes "
+                                           "(TIEBREAK_MAX_DOCUMENTS * TIEBREAK_MAX_CHARS_PER_DOCUMENT)")
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        payload = None
+    if not isinstance(payload, dict):
+        raise BadRequest("body", "request body must be a JSON object", 422)
+    return payload
+
+
 def parse_documents(raw, cfg: Settings) -> list[str]:
     if not isinstance(raw, list) or not raw:
         raise BadRequest("documents", "documents must be a non-empty list of strings or {\"text\": ...} objects")
@@ -54,6 +91,7 @@ def parse_documents(raw, cfg: Settings) -> list[str]:
             raise LimitError(f"documents[{i}]", cfg.max_chars_per_document,
                              f"documents[{i}] has {len(item)} characters, "
                              f"limit TIEBREAK_MAX_CHARS_PER_DOCUMENT={cfg.max_chars_per_document}")
+        check_text(f"documents[{i}]", item)
         texts.append(item)
     return texts
 
@@ -85,8 +123,8 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
     def unauthorized(request: Request) -> bool:
         if not cfg.api_key:
             return False
-        sent = request.headers.get("authorization", "")
-        return not hmac.compare_digest(sent, f"Bearer {cfg.api_key}")
+        sent = request.headers.get("authorization", "").encode("latin-1")  # the bytes as they arrived
+        return not hmac.compare_digest(sent, f"Bearer {cfg.api_key}".encode("utf-8"))
 
     @app.get("/health")
     def health():
@@ -102,7 +140,7 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
                 return _error(401, "missing or wrong bearer token")
             return {"object": "list", "data": [{"id": engine.model_id, "object": "model", "owned_by": "tiebreak"}]}
 
-    def rerank(request: Request, payload: dict):
+    def rerank(payload: dict) -> dict:
         started = time.monotonic()
         query = payload.get("query")
         if not isinstance(query, str) or not query.strip():
@@ -111,6 +149,7 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
             raise LimitError("query", cfg.max_chars_per_document,
                              f"query has {len(query)} characters, "
                              f"limit TIEBREAK_MAX_CHARS_PER_DOCUMENT={cfg.max_chars_per_document}")
+        check_text("query", query)
         docs = parse_documents(payload.get("documents"), cfg)
         top_n = payload.get("top_n")
         if top_n is not None and (isinstance(top_n, bool) or not isinstance(top_n, int) or top_n < 1):
@@ -125,6 +164,7 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
         requested = payload.get("model")
         if requested is not None and not isinstance(requested, str):
             raise BadRequest("model", "model must be a string")
+        check_text("model", requested or "")
 
         with gate:
             chosen = engine if router is None else router.get(requested)
@@ -157,15 +197,13 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
             "warnings": warnings,
         }
 
-    def handler(request: Request, payload: dict):
+    async def handler(request: Request):
         if unauthorized(request):
             return _error(401, "missing or wrong bearer token")
-        length = request.headers.get("content-length")
-        if length and length.isdigit() and int(length) > body_cap:
-            return _error(413, f"request body is {length} bytes, limit {body_cap} "
-                               "(TIEBREAK_MAX_DOCUMENTS * TIEBREAK_MAX_CHARS_PER_DOCUMENT)", "body", body_cap)
         try:
-            return rerank(request, payload)
+            return await run_in_threadpool(rerank, await read_payload(request, body_cap))
+        except ClientDisconnect:
+            return _error(400, "the client closed the connection before the body was complete")
         except BadRequest as exc:
             return _error(exc.status, str(exc), exc.field)
         except LimitError as exc:
@@ -195,9 +233,5 @@ def create_app(cfg: Settings, engine=None, router: EngineRouter | None = None) -
         # Added last so the owned routes above match first; any method, any path.
         app.add_api_route("/{path:path}", passthrough,
                           methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
-
-    @app.exception_handler(422)
-    async def _invalid(request: Request, exc):
-        return _error(422, "request body must be a JSON object")
 
     return app
