@@ -1,6 +1,10 @@
 # Draft: Open WebUI tutorial, local CPU reranking with tiebreak (D-281)
 
-Target in the docs repo: `docs/tutorials/integrations/tiebreak-reranking.md` in open-webui/docs, community-tutorial format (front matter plus the standard "community contribution" warning block, as in `libre-translate.md`). Zaid writes the PR text himself.
+Target in the docs repo: `docs/tutorials/integrations/tiebreak-reranking.md` in open-webui/docs, community-tutorial format (front matter plus the standard "community contribution" warning block, as in `xberg.md`). It also needs a row under "External Services" in both `docs/tutorials/integrations/index.md` and `docs/tutorials/index.md`:
+
+`| [Local Reranking (tiebreak)](/tutorials/integrations/tiebreak-reranking) | Rerank retrieved chunks on the CPU, with no GPU and no API | Admin · 15 min |`
+
+Zaid writes the PR text himself. PRs there target `main`. Their template (read 2026-12-27) refuses pages written "primarily for visibility", so the PR should lead with what it gives users: reranking without a GPU, and with reranker GGUFs that the built-in engine cannot load.
 
 ## What was checked on 2026-12-08 and 2026-12-13, and how
 
@@ -21,7 +25,15 @@ Target in the docs repo: `docs/tutorials/integrations/tiebreak-reranking.md` in 
 - Empty `RAG_RERANKING_MODEL` with engine `external`: Open WebUI 0.14.0 builds no reranker (`if model else None` in `retrieval/utils.py`), tiebreak received no request, and the hybrid scores came back unreranked (0.69, 0.63, 0.57 ...).
 - URL without the path (`http://127.0.0.1:11435`): tiebreak answers 404 for `POST /`; Open WebUI logged `Error in external reranking: HTTPError` and `No valid scores found, check your reranking function. Returning original documents.`, and tiebreak logged no rerank line. A wrong port logged `Error in external reranking: ConnectionError` and the same "No valid scores" warning. The `No results found in external reranking response` line (source) appears only when the server answers 200 without `results`; not triggered here.
 
-Not checked: a chat over an uploaded document in the Open WebUI UI (the retrieval API was called directly; no chat model was configured, so the citations view was not seen); Docker; Linux Docker networking (`--add-host`, `--host 0.0.0.0`); the `--ollama` mode through Open WebUI, where a model name Ollama has not pulled is a 404 by design (README), so the reranking model field must be the pulled tag.
+2026-12-27, Linux container networking, tiebreak 0.2.1 from PyPI on Ubuntu (WSL):
+
+- The Docker daemon there is root only, so Docker's bridge was rebuilt in an unprivileged network namespace: host 172.17.0.1, "container" 172.17.0.2, `host.docker.internal` resolved to the gateway. No Docker image was run.
+- Started on its default 127.0.0.1, tiebreak cannot be reached from the container (connection refused).
+- `tiebreak serve --host 0.0.0.0` without a key exits: "refusing to bind 0.0.0.0 without TIEBREAK_API_KEY". The earlier draft told readers to run exactly that.
+- With the key set, the container gets 200 and the marathon text ranked first (0.9095), on `--host 0.0.0.0` and on `--host 172.17.0.1`. The second is what the text recommends, because it does not open the port to the local network.
+- `Bearer unused`, the value in the earlier draft, gets 401 once a key is set.
+
+Not checked: a chat over an uploaded document in the Open WebUI UI (the retrieval API was called directly; no chat model was configured, so the citations view was not seen); Open WebUI itself inside Docker; the `--ollama` mode through Open WebUI, where a model name Ollama has not pulled is a 404 by design (README), so the reranking model field must be the pulled tag.
 
 ## Draft text
 
@@ -30,7 +42,13 @@ sidebar_position: 40
 title: "Local Reranking with tiebreak"
 ---
 
-(community-contribution warning block, copied verbatim from another tutorial)
+# Local Reranking with tiebreak
+
+:::warning
+
+This tutorial is a community contribution and is not supported by the Open WebUI team. It serves only as a demonstration on how to customize Open WebUI for your specific use case. Want to contribute? Check out the contributing tutorial.
+
+:::
 
 ## Overview
 
@@ -66,11 +84,22 @@ Or with environment variables:
 ENABLE_RAG_HYBRID_SEARCH=true
 RAG_RERANKING_ENGINE=external
 RAG_EXTERNAL_RERANKER_URL=http://host.docker.internal:11435/v1/rerank   # outside Docker: http://127.0.0.1:11435/v1/rerank
-RAG_EXTERNAL_RERANKER_API_KEY=unused
+RAG_EXTERNAL_RERANKER_API_KEY=unused   # the same value as TIEBREAK_API_KEY if you set one
 RAG_RERANKING_MODEL=minilm        # must not be empty; any name works without --ollama; with --ollama: the pulled tag, e.g. qllama/bge-reranker-v2-m3
 ```
 
-The URL must include `/v1/rerank`; Open WebUI does not append a path. The model name must not be empty, or Open WebUI silently skips reranking. Newer Open WebUI versions also accept the names without the `RAG_` prefix (`RERANKING_ENGINE`, `EXTERNAL_RERANKER_URL`, ...). If Open WebUI runs in Docker on Linux, start tiebreak with `--host 0.0.0.0` and add `--add-host=host.docker.internal:host-gateway` to the container.
+The URL must include `/v1/rerank`; Open WebUI does not append a path. The model name must not be empty, or Open WebUI silently skips reranking. Newer Open WebUI versions also accept the names without the `RAG_` prefix (`RERANKING_ENGINE`, `EXTERNAL_RERANKER_URL`, ...).
+
+### Open WebUI in Docker on Linux
+
+A container cannot reach a server that listens on 127.0.0.1. Let tiebreak listen on Docker's bridge address instead. It then insists on a key:
+
+```bash
+export TIEBREAK_API_KEY="$(openssl rand -hex 32)"
+tiebreak serve --host 172.17.0.1       # Docker's default bridge; check with: docker network inspect bridge
+```
+
+Start the Open WebUI container with `--add-host=host.docker.internal:host-gateway`, keep the `host.docker.internal` URL above, and set `RAG_EXTERNAL_RERANKER_API_KEY` to the same key. `--host 0.0.0.0` works too, but opens the port to your local network.
 
 ## 3. Optional: a relevance threshold
 
@@ -79,6 +108,7 @@ tiebreak returns sigmoid scores between 0 and 1, so `RAG_RELEVANCE_THRESHOLD` (f
 ## Troubleshooting
 
 - `Error in external reranking: HTTPError` followed by `No valid scores found ... Returning original documents` in the Open WebUI log: the URL is wrong (for example missing `/v1/rerank`, where tiebreak answers 404). Open WebUI then returns the chunks unreranked. `ConnectionError` instead of `HTTPError` means nothing is listening there, or the container cannot reach the host.
+- `HTTPError` with the right URL: the key in Open WebUI is not the one tiebreak was started with (401).
 - No tiebreak request at all and unchanged scores: the reranking model field is empty, or hybrid search is off.
 - A wrong model name is not an error unless you run `--ollama` (without it tiebreak ignores the name and uses its loaded cross-encoder).
 - With `--ollama`, a 404 naming the model means Ollama has not pulled that tag; tiebreak never falls back to another model.
