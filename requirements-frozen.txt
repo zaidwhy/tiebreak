@@ -8,7 +8,7 @@ cohere==7.3.1
 colorama==0.4.6
 fastapi==0.162.2
 fastavro==1.13.1
-filelock==4.2.9
+filelock==4.3.0
 flatbuffers==25.12.19
 fsspec==2026.9.0
 h11==0.16.0
